@@ -18,6 +18,8 @@ import (
 	"time"
 
 	// Packages
+	websocket "github.com/coder/websocket"
+	httpresponse "github.com/mutablelogic/go-server/pkg/httpresponse"
 	httpserver "github.com/mutablelogic/go-server/pkg/httpserver"
 	assert "github.com/stretchr/testify/assert"
 )
@@ -582,4 +584,45 @@ func Test_Run_003(t *testing.T) {
 
 	err = s.Run(ctx)
 	assert.NoError(err)
+}
+
+func Test_Run_004(t *testing.T) {
+	// Shutting down closes a WebSocket as going away, without waiting for
+	// the shutdown timeout, as http.Server.Shutdown doesn't close it
+	assert := assert.New(t)
+	s, err := httpserver.New(":0", nil, httpserver.WithShutdownTimeout(time.Minute))
+	assert.NoError(err)
+	s.Router().Handle("/ws", httpresponse.NewWebSocketHandler(func(_ *http.Request, ws httpresponse.WebSocket) error {
+		for range ws.Recv() {
+		}
+		return nil
+	}))
+	assert.NoError(s.Listen())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Run(ctx)
+	}()
+
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dialCancel()
+	conn, _, err := websocket.Dial(dialCtx, "ws://"+s.Addr()+"/ws", nil)
+	if !assert.NoError(err) {
+		cancel()
+		<-done
+		t.FailNow()
+	}
+	defer conn.CloseNow()
+
+	start := time.Now()
+	cancel()
+	_, _, err = conn.Read(dialCtx)
+	assert.Equal(websocket.StatusGoingAway, websocket.CloseStatus(err))
+	select {
+	case err := <-done:
+		assert.NoError(err)
+		assert.Less(time.Since(start), 5*time.Second)
+	case <-time.After(10 * time.Second):
+		t.Error("the server didn't stop")
+	}
 }

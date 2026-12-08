@@ -14,7 +14,9 @@ import (
 	"time"
 
 	// Packages
+	websocket "github.com/coder/websocket"
 	httprequest "github.com/mutablelogic/go-server/pkg/httprequest"
+	httpresponse "github.com/mutablelogic/go-server/pkg/httpresponse"
 	jsonschema "github.com/mutablelogic/go-server/pkg/jsonschema"
 	openapi "github.com/mutablelogic/go-server/pkg/openapi/schema"
 	assert "github.com/stretchr/testify/assert"
@@ -851,5 +853,31 @@ func Test_RegisterFS_003(t *testing.T) {
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		assert.Equal(http.StatusOK, rec.Code, path)
 		assert.Equal(want, rec.Header().Get("Cache-Control"), path)
+	}
+}
+
+func TestRouterWebSocketOrigin(t *testing.T) {
+	// A WebSocket allows the router's origin, and no other
+	router := newTestRouter(t, "/", "https://example.com")
+	require.NoError(t, router.safeHandle("/ws", httpresponse.NewWebSocketHandler(func(_ *http.Request, ws httpresponse.WebSocket) error {
+		return nil
+	}).ServeHTTP))
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws"
+
+	for origin, status := range map[string]int{
+		"https://example.com": http.StatusSwitchingProtocols,
+		"https://other.com":   http.StatusForbidden,
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {origin}}})
+		cancel()
+		if assert.NotNil(t, resp, origin) {
+			assert.Equal(t, status, resp.StatusCode, origin)
+		}
+		if err == nil {
+			conn.CloseNow()
+		}
 	}
 }

@@ -92,6 +92,11 @@ type PathOperation interface {
 	// same status code is kept.
 	TextStreamResponse(status int, description ...string) PathOperation
 
+	// Add a 101 Switching Protocols response, without content, for an operation which
+	// upgrades to a WebSocket. An optional description, such as of the messages, can be
+	// provided; if not, the default HTTP status text will be used.
+	WebSocketResponse(description ...string) PathOperation
+
 	// Add an error response for the operation with the given status code.
 	// An optional description can be provided; if not, the default HTTP status text will be used.
 	ErrorResponse(status int, description ...string) PathOperation
@@ -302,6 +307,11 @@ func (p *pathoperation) JSONResponse(status int, schema *jsonschema.Schema, desc
 
 func (p *pathoperation) TextStreamResponse(status int, description ...string) PathOperation {
 	p.addResponse(status, types.ContentTypeTextStream, jsonschema.MustFor[string](), description...)
+	return p
+}
+
+func (p *pathoperation) WebSocketResponse(description ...string) PathOperation {
+	p.response(http.StatusSwitchingProtocols, description...)
 	return p
 }
 

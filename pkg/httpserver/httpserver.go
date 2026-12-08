@@ -25,7 +25,8 @@ type server struct {
 	listener        net.Listener
 	mux             *http.ServeMux
 	serverName      string
-	shutdownTimeout time.Duration // How long shutdown waits for requests
+	shutdownTimeout time.Duration               // How long shutdown waits for requests
+	shuttingDown    func(context.Context) error // Closes requests' WebSockets, and waits for them
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -84,6 +85,12 @@ func New(listen string, tls *tls.Config, opts ...Opt) (*server, error) {
 	server.http.ReadTimeout = opt.r
 	server.http.IdleTimeout = opt.i
 	server.shutdownTimeout = opt.s
+
+	// Requests' contexts have the shutdown signal, which closes WebSockets,
+	// as http.Server.Shutdown doesn't
+	base, shuttingDown := httpresponse.WithShutdown(context.Background())
+	server.http.BaseContext = func(net.Listener) context.Context { return base }
+	server.shuttingDown = shuttingDown
 
 	// Set server name from TLS config if available (used for telemetry, OpenAPI and auth issuer certs)
 	if tls != nil && tls.ServerName != "" {
@@ -209,19 +216,26 @@ func (server *server) Run(parent context.Context) error {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// shutdown waits for requests to finish, until the shutdown timeout, and
-// then closes their connections, as http.Server.Shutdown leaves them open
+// shutdown closes WebSockets, as going away, and waits for requests to
+// finish, until the shutdown timeout, and then closes their connections, as
+// http.Server.Shutdown leaves them open
 func (server *server) shutdown() error {
 	shutdownContext, cancel := context.WithTimeout(context.Background(), server.shutdownTimeout)
 	defer cancel()
-	if err := server.http.Shutdown(shutdownContext); errors.Is(err, context.DeadlineExceeded) {
+
+	// http.Server.Shutdown doesn't wait for WebSockets, so they're closed
+	// and waited for alongside it
+	websockets := make(chan error, 1)
+	go func() { websockets <- server.shuttingDown(shutdownContext) }()
+	err := server.http.Shutdown(shutdownContext)
+	err = errors.Join(err, <-websockets)
+	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.Join(
 			httpresponse.ErrInternalError.With("shutdown timeout, forced connections to close"),
 			server.http.Close(),
 		)
-	} else {
-		return err
 	}
+	return err
 }
 
 func normalizeURLHost(addr string) string {

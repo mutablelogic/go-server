@@ -18,7 +18,7 @@ go get github.com/mutablelogic/go-server
 | [`pkg/httpserver`](pkg/httpserver) | The HTTP server, with its timeouts |
 | [`pkg/httprouter`](pkg/httprouter) | The router, with cross-origin requests, and an OpenAPI specification of its paths |
 | [`pkg/httprequest`](pkg/httprequest) | Reading requests: JSON, forms, queries, and files streamed from the request |
-| [`pkg/httpresponse`](pkg/httpresponse) | Writing responses: JSON, errors, streams with a deadline for each write, and files, with their caching and preconditions |
+| [`pkg/httpresponse`](pkg/httpresponse) | Writing responses: JSON, errors, streams with a deadline for each write, WebSockets, and files, with their caching and preconditions |
 | [`pkg/jsonschema`](pkg/jsonschema) | JSON schemas of Go types, and validating JSON with them |
 | [`pkg/openapi`](pkg/openapi) | OpenAPI specifications, and their documentation in markdown |
 | [`pkg/otel`](pkg/otel) | OpenTelemetry tracing |

@@ -282,6 +282,21 @@ func TestTextStreamResponseOnly(t *testing.T) {
 	}
 }
 
+func TestWebSocketResponse(t *testing.T) {
+	// A 101 Switching Protocols response, without content
+	p := NewPathItem("summary", "description")
+	p.Get(func(http.ResponseWriter, *http.Request) {}, func(op PathOperation) {
+		op.WebSocketResponse("JSON messages")
+	})
+	response, ok := p.Spec("resource", nil).Get.Responses["101"]
+	if !ok {
+		t.Fatal("want a 101 response")
+	}
+	if response.Description != "JSON messages" || len(response.Content) != 0 {
+		t.Errorf("Response = %#v, want the description, without content", response)
+	}
+}
+
 func TestEmptyResponse(t *testing.T) {
 	// A 204 No Content response, without content, alongside a JSON response
 	p := NewPathItem("summary", "description")
