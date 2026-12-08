@@ -284,22 +284,24 @@ func Test_Server_ShutdownTimeout(t *testing.T) {
 		t.Fatal("handler didn't read the body")
 	}
 
-	// Shutting down waits for the timeout, then closes the connection
+	// Shutting down waits for the timeout, then closes the connection, so
+	// neither the handler's read nor Run returns before it
 	start := time.Now()
 	cancel()
-	select {
-	case err := <-done:
-		assert.NoError(err)
-		assert.GreaterOrEqual(time.Since(start), 100*time.Millisecond)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run didn't return")
-	}
-	select {
-	case err := <-readErr:
-		assert.Error(err)
-		assert.False(errors.Is(err, io.EOF))
-	case <-time.After(5 * time.Second):
-		t.Fatal("handler's read didn't return")
+	for range 2 {
+		select {
+		case err := <-readErr:
+			assert.GreaterOrEqual(time.Since(start), 100*time.Millisecond, "read returned")
+			assert.Error(err)
+			assert.False(errors.Is(err, io.EOF))
+			readErr = nil
+		case err := <-done:
+			assert.GreaterOrEqual(time.Since(start), 100*time.Millisecond, "Run returned")
+			assert.NoError(err)
+			done = nil
+		case <-time.After(5 * time.Second):
+			t.Fatal("the handler's read or Run didn't return")
+		}
 	}
 }
 

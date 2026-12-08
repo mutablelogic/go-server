@@ -67,7 +67,8 @@ func WithIdleTimeout(v time.Duration) Opt {
 }
 
 // Set how long shutting down waits for requests to finish, after which
-// their connections are closed
+// their connections are closed. A duration of zero or less is ignored, and
+// leaves the timeout as it is, which is 30 seconds by default.
 func WithShutdownTimeout(v time.Duration) Opt {
 	return func(o *opt) error {
 		if v > 0 {
