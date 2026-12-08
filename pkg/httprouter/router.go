@@ -89,13 +89,6 @@ func NewRouter(ctx context.Context, mux *http.ServeMux, prefix, origin, title, v
 		router.handler = http.NewCrossOriginProtection().Handler(router.mux)
 	}
 
-	// WebSockets allow the router's origin by default, as the cross-origin
-	// protection doesn't check a GET request, which upgrades to one
-	handler := router.handler
-	router.handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		handler.ServeHTTP(w, req.WithContext(httpresponse.WithOrigin(req.Context(), origin)))
-	})
-
 	// Return success
 	return router, nil
 }
@@ -148,13 +141,19 @@ func (r *Router) resolvePath(path string) string {
 
 // safeHandle registers a handler with the router's ServeMux, recovering from
 // panics caused by duplicate patterns. Returns an error instead of panicking.
+// WebSockets allow the router's origin by default, as the cross-origin
+// protection doesn't check a GET request, which upgrades to one. It's set
+// once the ServeMux has matched the request, so a handler which wraps the
+// router sees the request's pattern.
 func (r *Router) safeHandle(pattern string, handler http.HandlerFunc) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			err = httpresponse.ErrConflict.Withf("%v", v)
 		}
 	}()
-	r.mux.HandleFunc(pattern, handler)
+	r.mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
+		handler(w, req.WithContext(httpresponse.WithOrigin(req.Context(), r.origin)))
+	})
 	return nil
 }
 

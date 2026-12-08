@@ -859,9 +859,9 @@ func Test_RegisterFS_003(t *testing.T) {
 func TestRouterWebSocketOrigin(t *testing.T) {
 	// A WebSocket allows the router's origin, and no other
 	router := newTestRouter(t, "/", "https://example.com")
-	router.mux.Handle("/ws", httpresponse.NewWebSocketHandler(func(_ *http.Request, ws httpresponse.WebSocket) error {
+	require.NoError(t, router.safeHandle("/ws", httpresponse.NewWebSocketHandler(func(_ *http.Request, ws httpresponse.WebSocket) error {
 		return nil
-	}))
+	}).ServeHTTP))
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws"
