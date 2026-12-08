@@ -2,6 +2,8 @@ package httpserver_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -198,6 +200,7 @@ func Test_Options_004(t *testing.T) {
 		httpserver.WithReadTimeout(0),
 		httpserver.WithWriteTimeout(0),
 		httpserver.WithIdleTimeout(0),
+		httpserver.WithShutdownTimeout(0),
 	)
 	assert.NoError(err)
 	assert.NotNil(s)
@@ -235,6 +238,71 @@ func Test_Server_UsesCustomHandler(t *testing.T) {
 
 	cancel()
 	assert.NoError(<-done)
+}
+
+func Test_Server_ShutdownTimeout(t *testing.T) {
+	// A request which doesn't finish by the shutdown timeout, such as one
+	// whose body stalls, has its connection closed, so its handler's read
+	// returns an error
+	assert := assert.New(t)
+	s, err := httpserver.New("localhost:0", nil, httpserver.WithShutdownTimeout(100*time.Millisecond))
+	if !assert.NoError(err) {
+		return
+	}
+	reading := make(chan struct{})
+	readErr := make(chan error, 1)
+	s.SetHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, 5)
+		if _, err := io.ReadFull(r.Body, buf); err != nil {
+			readErr <- err
+			return
+		}
+		close(reading)
+		_, err := io.ReadAll(r.Body)
+		readErr <- err
+	}))
+	if !assert.NoError(s.Listen()) {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+
+	// A body which stalls after its start
+	body, w := io.Pipe()
+	defer w.Close()
+	go w.Write([]byte("hello"))
+	go func() {
+		if resp, err := http.Post(s.URL().String(), "text/plain", body); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	select {
+	case <-reading:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler didn't read the body")
+	}
+
+	// Shutting down waits for the timeout, then closes the connection, so
+	// neither the handler's read nor Run returns before it
+	start := time.Now()
+	cancel()
+	for range 2 {
+		select {
+		case err := <-readErr:
+			assert.GreaterOrEqual(time.Since(start), 100*time.Millisecond, "read returned")
+			assert.Error(err)
+			assert.False(errors.Is(err, io.EOF))
+			readErr = nil
+		case err := <-done:
+			assert.GreaterOrEqual(time.Since(start), 100*time.Millisecond, "Run returned")
+			assert.NoError(err)
+			done = nil
+		case <-time.After(5 * time.Second):
+			t.Fatal("the handler's read or Run didn't return")
+		}
+	}
 }
 
 ///////////////////////////////////////////////////////////////////////////////
