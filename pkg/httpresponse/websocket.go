@@ -53,9 +53,13 @@ type WebSocketOpt func(*websocketOpts) error
 
 type websocketOpts struct {
 	accept websocket.AcceptOptions
+	origin bool // An origin option was given
 	limit  int64
 	ping   time.Duration
 }
+
+// originKey is the context key of the origins a WebSocket allows by default
+type originKey struct{}
 
 type websocketConn struct {
 	conn    *websocket.Conn
@@ -93,8 +97,10 @@ const (
 // NewWebSocket upgrades the request to a WebSocket. The server's read and
 // write deadlines are cleared, as a WebSocket is open for as long as it's
 // used, and the client is pinged instead, so a connection which has gone
-// away is closed. By default, only the request's host is an allowed
-// origin, and messages are at most DefaultWebSocketReadLimit bytes.
+// away is closed. By default, the allowed origins are those of the
+// request's context, which a router sets, as WithOrigin does, or else only
+// the request's host, and messages are at most DefaultWebSocketReadLimit
+// bytes.
 //
 // Messages are read as soon as the connection is open. A message which
 // hasn't been received from Recv holds back the next, and the client isn't
@@ -117,6 +123,9 @@ func NewWebSocket(w http.ResponseWriter, r *http.Request, opts ...WebSocketOpt) 
 			_ = Error(w, err)
 			return nil, err
 		}
+	}
+	if origin, ok := r.Context().Value(originKey{}).(string); ok && !o.origin {
+		_ = WithWebSocketOrigin(origin)(&o)
 	}
 
 	// The deadlines stay with the connection when it's taken over, so
@@ -176,11 +185,21 @@ func NewWebSocketHandler(fn WebSocketHandlerFunc, opts ...WebSocketOpt) http.Han
 ///////////////////////////////////////////////////////////////////////////////
 // OPTIONS
 
+// WithOrigin returns a context whose WebSockets allow the origin, unless
+// WithWebSocketOrigin is given, as that option sets it. A router sets its
+// origin on each request's context.
+func WithOrigin(ctx context.Context, origin string) context.Context {
+	return context.WithValue(ctx, originKey{}, origin)
+}
+
 // WithWebSocketOrigin sets the origins which are allowed, as a router's
 // origin is: an empty string for the request's host only, "*" for any, or
-// a scheme and host, such as https://example.com, for that one too
+// a scheme and host, such as https://example.com, for that one too. It
+// replaces the origin of the request's context, and can be given more than
+// once.
 func WithWebSocketOrigin(origin string) WebSocketOpt {
 	return func(o *websocketOpts) error {
+		o.origin = true
 		switch value := strings.TrimSpace(origin); value {
 		case "":
 			o.accept.InsecureSkipVerify = false

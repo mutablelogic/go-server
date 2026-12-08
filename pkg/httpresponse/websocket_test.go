@@ -312,3 +312,29 @@ func Test_websocket_010(t *testing.T) {
 	defer cancel()
 	assert.ErrorIs(shutdown(ctx), context.DeadlineExceeded)
 }
+
+func Test_websocket_011(t *testing.T) {
+	// The origin of the request's context is allowed by default, and an
+	// origin option replaces it
+	assert := assert.New(t)
+	origin := func(o *websocket.DialOptions) {
+		o.HTTPHeader = http.Header{"Origin": {"https://example.com"}}
+	}
+	withOrigin := func(s *http.Server) {
+		s.BaseContext = func(net.Listener) context.Context {
+			return httpresponse.WithOrigin(context.Background(), "https://example.com")
+		}
+	}
+	url := wsServer(t, httpresponse.NewWebSocketHandler(echo), withOrigin)
+	assert.NoError(dial(t, url, origin).Close(websocket.StatusNormalClosure, ""))
+
+	url = wsServer(t, httpresponse.NewWebSocketHandler(echo, httpresponse.WithWebSocketOrigin("")), withOrigin)
+	ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+	defer cancel()
+	options := new(websocket.DialOptions)
+	origin(options)
+	_, resp, err := websocket.Dial(ctx, url, options)
+	if assert.Error(err) && assert.NotNil(resp) {
+		assert.Equal(http.StatusForbidden, resp.StatusCode)
+	}
+}

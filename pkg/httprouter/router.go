@@ -89,6 +89,13 @@ func NewRouter(ctx context.Context, mux *http.ServeMux, prefix, origin, title, v
 		router.handler = http.NewCrossOriginProtection().Handler(router.mux)
 	}
 
+	// WebSockets allow the router's origin by default, as the cross-origin
+	// protection doesn't check a GET request, which upgrades to one
+	handler := router.handler
+	router.handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		handler.ServeHTTP(w, req.WithContext(httpresponse.WithOrigin(req.Context(), origin)))
+	})
+
 	// Return success
 	return router, nil
 }
