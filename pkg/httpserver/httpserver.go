@@ -21,10 +21,11 @@ import (
 // TYPES
 
 type server struct {
-	http       http.Server
-	listener   net.Listener
-	mux        *http.ServeMux
-	serverName string
+	http            http.Server
+	listener        net.Listener
+	mux             *http.ServeMux
+	serverName      string
+	shutdownTimeout time.Duration // How long shutdown waits for requests
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -82,6 +83,7 @@ func New(listen string, tls *tls.Config, opts ...Opt) (*server, error) {
 	server.http.WriteTimeout = opt.w
 	server.http.ReadTimeout = opt.r
 	server.http.IdleTimeout = opt.i
+	server.shutdownTimeout = opt.s
 
 	// Set server name from TLS config if available (used for telemetry, OpenAPI and auth issuer certs)
 	if tls != nil && tls.ServerName != "" {
@@ -155,7 +157,8 @@ func (server *server) URL() *url.URL {
 // Run serves requests on the listener obtained from a prior call to
 // [Listen]. If Listen has not been called, Run calls it internally
 // (preserving backward compatibility). Run blocks until the context is
-// cancelled, then gracefully shuts down.
+// cancelled, then gracefully shuts down: requests have the shutdown timeout
+// to finish, and then their connections are closed.
 func (server *server) Run(parent context.Context) error {
 	// If Listen was not called beforehand, call it now for backward compat
 	if server.listener == nil {
@@ -179,7 +182,7 @@ func (server *server) Run(parent context.Context) error {
 		// Wait for context to be done
 		<-ctx.Done()
 
-		// Stop server, terminate connections after 30 seconds
+		// Stop server, terminate connections after the shutdown timeout
 		shutdownErr = server.shutdown()
 	}(ctx)
 
@@ -206,11 +209,16 @@ func (server *server) Run(parent context.Context) error {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
+// shutdown waits for requests to finish, until the shutdown timeout, and
+// then closes their connections, as http.Server.Shutdown leaves them open
 func (server *server) shutdown() error {
-	shutdownContext, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
+	shutdownContext, cancel := context.WithTimeout(context.Background(), server.shutdownTimeout)
 	defer cancel()
 	if err := server.http.Shutdown(shutdownContext); errors.Is(err, context.DeadlineExceeded) {
-		return httpresponse.ErrInternalError.With("shutdown timeout, forced connections to close")
+		return errors.Join(
+			httpresponse.ErrInternalError.With("shutdown timeout, forced connections to close"),
+			server.http.Close(),
+		)
 	} else {
 		return err
 	}
