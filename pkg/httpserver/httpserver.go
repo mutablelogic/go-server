@@ -25,8 +25,8 @@ type server struct {
 	listener        net.Listener
 	mux             *http.ServeMux
 	serverName      string
-	shutdownTimeout time.Duration // How long shutdown waits for requests
-	shuttingDown    func()        // Signals requests' WebSockets that the server is shutting down
+	shutdownTimeout time.Duration               // How long shutdown waits for requests
+	shuttingDown    func(context.Context) error // Closes requests' WebSockets, and waits for them
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -220,17 +220,22 @@ func (server *server) Run(parent context.Context) error {
 // finish, until the shutdown timeout, and then closes their connections, as
 // http.Server.Shutdown leaves them open
 func (server *server) shutdown() error {
-	server.shuttingDown()
 	shutdownContext, cancel := context.WithTimeout(context.Background(), server.shutdownTimeout)
 	defer cancel()
-	if err := server.http.Shutdown(shutdownContext); errors.Is(err, context.DeadlineExceeded) {
+
+	// http.Server.Shutdown doesn't wait for WebSockets, so they're closed
+	// and waited for alongside it
+	websockets := make(chan error, 1)
+	go func() { websockets <- server.shuttingDown(shutdownContext) }()
+	err := server.http.Shutdown(shutdownContext)
+	err = errors.Join(err, <-websockets)
+	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.Join(
 			httpresponse.ErrInternalError.With("shutdown timeout, forced connections to close"),
 			server.http.Close(),
 		)
-	} else {
-		return err
 	}
+	return err
 }
 
 func normalizeURLHost(addr string) string {

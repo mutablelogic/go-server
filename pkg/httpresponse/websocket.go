@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -57,14 +58,14 @@ type websocketOpts struct {
 }
 
 type websocketConn struct {
-	conn     *websocket.Conn
-	ctx      context.Context
-	cancel   context.CancelFunc
-	recvCh   chan WebSocketMessage
-	recvOnce sync.Once
-	close    sync.Once
-	err      error
-	shutdown <-chan struct{}
+	conn    *websocket.Conn
+	ctx     context.Context
+	cancel  context.CancelFunc
+	recvCh  chan WebSocketMessage
+	reading atomic.Bool // The reader is waiting for a message, so it reads a pong
+	close   sync.Once
+	err     error
+	signal  *shutdownSignal // The server's shutdown signal, or nil
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -95,18 +96,25 @@ const (
 // away is closed. By default, only the request's host is an allowed
 // origin, and messages are at most DefaultWebSocketReadLimit bytes.
 //
-// When the request isn't a WebSocket request, or its origin isn't allowed,
-// the error has been written as the response, and an error is returned.
+// Messages are read as soon as the connection is open. A message which
+// hasn't been received from Recv holds back the next, and the client isn't
+// pinged while it does, as a pong isn't read.
+//
+// When an option isn't valid, the request isn't a WebSocket request, or its
+// origin isn't allowed, the error is written as the response, and returned.
 func NewWebSocket(w http.ResponseWriter, r *http.Request, opts ...WebSocketOpt) (WebSocketConn, error) {
 	if w == nil {
 		return nil, ErrBadRequest.With("response writer is nil")
 	}
 	if r == nil {
-		return nil, ErrBadRequest.With("request is nil")
+		err := ErrBadRequest.With("request is nil")
+		_ = Error(w, err)
+		return nil, err
 	}
 	o := websocketOpts{limit: DefaultWebSocketReadLimit, ping: DefaultWebSocketPing}
 	for _, opt := range opts {
 		if err := opt(&o); err != nil {
+			_ = Error(w, err)
 			return nil, err
 		}
 	}
@@ -127,12 +135,18 @@ func NewWebSocket(w http.ResponseWriter, r *http.Request, opts ...WebSocketOpt) 
 	// The connection's context, which is cancelled when it closes
 	ctx, cancel := context.WithCancel(r.Context())
 	self := &websocketConn{
-		conn:     conn,
-		ctx:      ctx,
-		cancel:   cancel,
-		recvCh:   make(chan WebSocketMessage),
-		shutdown: shuttingDown(r.Context()),
+		conn:   conn,
+		ctx:    ctx,
+		cancel: cancel,
+		recvCh: make(chan WebSocketMessage),
+		signal: signalFor(r.Context()),
 	}
+	if !self.signal.add() {
+		// The server is already shutting down
+		_ = self.closeWith(nil)
+		return nil, ErrServiceUnavailable.With("server is shutting down")
+	}
+	go self.recvLoop()
 	go self.watch(o.ping)
 
 	// Return success
@@ -167,13 +181,13 @@ func NewWebSocketHandler(fn WebSocketHandlerFunc, opts ...WebSocketOpt) http.Han
 // a scheme and host, such as https://example.com, for that one too
 func WithWebSocketOrigin(origin string) WebSocketOpt {
 	return func(o *websocketOpts) error {
-		switch origin = strings.TrimSpace(origin); origin {
+		switch value := strings.TrimSpace(origin); value {
 		case "":
 			o.accept.InsecureSkipVerify = false
 		case "*":
 			o.accept.InsecureSkipVerify = true
 		default:
-			o.accept.OriginPatterns = append(o.accept.OriginPatterns, origin)
+			o.accept.OriginPatterns = append(o.accept.OriginPatterns, value)
 		}
 		return nil
 	}
@@ -221,12 +235,8 @@ func (ws *websocketConn) Context() context.Context {
 }
 
 // Recv returns a channel of the messages from the client, which is closed
-// when the connection is. Messages are read as the channel is received
-// from, so a pong is only read between them.
+// when the connection is
 func (ws *websocketConn) Recv() <-chan WebSocketMessage {
-	ws.recvOnce.Do(func() {
-		go ws.recvLoop()
-	})
 	return ws.recvCh
 }
 
@@ -250,12 +260,14 @@ func (ws *websocketConn) Close() error {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// recvLoop sends each message read to the channel, until the connection
-// closes
+// recvLoop reads each message, and sends it to the channel, until the
+// connection closes. It reads pongs while it waits for a message.
 func (ws *websocketConn) recvLoop() {
 	defer close(ws.recvCh)
 	for {
+		ws.reading.Store(true)
 		typ, data, err := ws.conn.Read(ws.ctx)
+		ws.reading.Store(false)
 		if err != nil {
 			ws.cancel()
 			return
@@ -268,29 +280,45 @@ func (ws *websocketConn) recvLoop() {
 	}
 }
 
-// watch pings the client, and closes the connection when it doesn't
-// answer, or the server shuts down, until the connection closes
+// watch pings the client, while the reader can read its pong, and closes
+// the connection when it doesn't answer, or as going away when the server
+// shuts down. When the connection's context is done, for any reason, the
+// connection is closed.
 func (ws *websocketConn) watch(interval time.Duration) {
+	defer ws.signal.release()
+	defer ws.closeNow()
+
 	var tick <-chan time.Time
 	if interval > 0 {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		tick = ticker.C
 	}
+	var pong chan error // The answer to the ping in progress, or nil
 	for {
 		select {
 		case <-ws.ctx.Done():
 			return
-		case <-ws.shutdown:
+		case <-ws.signal.closing():
+			// The ping in progress is in its own goroutine, so it doesn't
+			// hold up the close
 			_ = ws.closeWith(nil)
 			return
 		case <-tick:
-			ctx, cancel := context.WithTimeout(ws.ctx, interval)
-			err := ws.conn.Ping(ctx)
-			cancel()
-			if err != nil && ws.ctx.Err() == nil {
-				_ = ws.conn.CloseNow()
-				ws.cancel()
+			if pong != nil || !ws.reading.Load() {
+				continue
+			}
+			pong = make(chan error, 1)
+			go func(pong chan<- error) {
+				ctx, cancel := context.WithTimeout(ws.ctx, interval)
+				defer cancel()
+				pong <- ws.conn.Ping(ctx)
+			}(pong)
+		case err := <-pong:
+			pong = nil
+			// A pong isn't read while the reader holds a message, so the
+			// client is only closed when the reader was waiting for one
+			if err != nil && ws.ctx.Err() == nil && ws.reading.Load() {
 				return
 			}
 		}
@@ -302,9 +330,9 @@ func (ws *websocketConn) watch(interval time.Duration) {
 func (ws *websocketConn) closeWith(err error) error {
 	ws.close.Do(func() {
 		code, reason := closeStatus(err)
-		if ws.shutdown != nil && err == nil {
+		if err == nil {
 			select {
-			case <-ws.shutdown:
+			case <-ws.signal.closing():
 				code, reason = websocket.StatusGoingAway, "server is shutting down"
 			default:
 			}
@@ -316,6 +344,13 @@ func (ws *websocketConn) closeWith(err error) error {
 		}
 	})
 	return ws.err
+}
+
+// closeNow closes the connection without a close handshake, unless it's
+// closed, and cancels its context
+func (ws *websocketConn) closeNow() {
+	_ = ws.conn.CloseNow()
+	ws.cancel()
 }
 
 ///////////////////////////////////////////////////////////////////////////////

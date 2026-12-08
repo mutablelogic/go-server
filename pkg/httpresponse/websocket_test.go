@@ -184,16 +184,30 @@ func Test_websocket_005(t *testing.T) {
 		s.BaseContext = func(net.Listener) context.Context { return base }
 	})
 	conn := dial(t, url)
-	shutdown()
-	shutdown()
+
+	// Shutdown waits for the close handshake, which the client reads
+	shutdownErr := make(chan error, 2)
+	for range 2 {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+			defer cancel()
+			shutdownErr <- shutdown(ctx)
+		}()
+	}
 	code, reason := closeStatus(t, conn)
 	assert.Equal(websocket.StatusGoingAway, code)
 	assert.Equal("server is shutting down", reason)
+	assert.NoError(<-shutdownErr)
+	assert.NoError(<-shutdownErr)
 	select {
 	case <-done:
 	case <-time.After(wsTimeout):
 		t.Error("the handler didn't return")
 	}
+
+	// A WebSocket opened after shutdown is closed straight away
+	code, _ = closeStatus(t, dial(t, url))
+	assert.Equal(websocket.StatusGoingAway, code)
 }
 
 func Test_websocket_006(t *testing.T) {
@@ -231,8 +245,10 @@ func Test_websocket_007(t *testing.T) {
 		httpresponse.WithWebSocketReadLimit(0),
 		httpresponse.WithWebSocketPing(-time.Second),
 	} {
-		_, err := httpresponse.NewWebSocket(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil), opt)
+		w := httptest.NewRecorder()
+		_, err := httpresponse.NewWebSocket(w, httptest.NewRequest(http.MethodGet, "/", nil), opt)
 		assert.ErrorIs(err, httpresponse.ErrBadRequest)
+		assert.Equal(http.StatusBadRequest, w.Code)
 	}
 	_, err := httpresponse.NewWebSocket(nil, nil)
 	assert.ErrorIs(err, httpresponse.ErrBadRequest)
@@ -248,4 +264,51 @@ func Test_websocket_008(t *testing.T) {
 	_ = conn.Write(ctx, websocket.MessageBinary, make([]byte, 64))
 	code, _ := closeStatus(t, conn)
 	assert.Equal(websocket.StatusMessageTooBig, code)
+}
+
+func Test_websocket_009(t *testing.T) {
+	// A handler which only sends isn't closed by pings, as the client's
+	// pongs are read
+	assert := assert.New(t)
+	url := wsServer(t, httpresponse.NewWebSocketHandler(func(r *http.Request, ws httpresponse.WebSocket) error {
+		for i := range 15 {
+			if err := ws.Send(httpresponse.WebSocketMessage{Data: []byte{'a' + byte(i)}}); err != nil {
+				return err
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return nil
+	}, httpresponse.WithWebSocketPing(50*time.Millisecond)))
+
+	conn := dial(t, url)
+	ctx, cancel := context.WithTimeout(context.Background(), wsTimeout)
+	defer cancel()
+	for i := range 15 {
+		_, data, err := conn.Read(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		assert.Equal(string([]byte{'a' + byte(i)}), string(data))
+	}
+	code, _ := closeStatus(t, conn)
+	assert.Equal(websocket.StatusNormalClosure, code)
+}
+
+func Test_websocket_010(t *testing.T) {
+	// Shutdown returns the context's error when a client doesn't answer the
+	// close
+	assert := assert.New(t)
+	base, shutdown := httpresponse.WithShutdown(context.Background())
+	url := wsServer(t, httpresponse.NewWebSocketHandler(func(_ *http.Request, ws httpresponse.WebSocket) error {
+		<-ws.(httpresponse.WebSocketConn).Context().Done()
+		return nil
+	}), func(s *http.Server) {
+		s.BaseContext = func(net.Listener) context.Context { return base }
+	})
+
+	// The client doesn't read, so it doesn't answer
+	dial(t, url)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	assert.ErrorIs(shutdown(ctx), context.DeadlineExceeded)
 }
