@@ -881,3 +881,33 @@ func TestRouterWebSocketOrigin(t *testing.T) {
 		}
 	}
 }
+
+func Test_RegisterPprof(t *testing.T) {
+	router := newTestRouter(t, "/api", "")
+	require.NoError(t, router.RegisterPprof("debug/pprof", false))
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+
+	// The index of the profiles, under the prefix
+	rec := get("/api/debug/pprof/")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "goroutine")
+
+	// A profile, as text, and the goroutines' stacks
+	rec = get("/api/debug/pprof/heap?debug=1")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "heap profile")
+	rec = get("/api/debug/pprof/goroutine?debug=2")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Test_RegisterPprof")
+
+	// The command line, and symbols
+	assert.Equal(t, http.StatusOK, get("/api/debug/pprof/cmdline").Code)
+	assert.Equal(t, http.StatusOK, get("/api/debug/pprof/symbol").Code)
+
+	// A profile which isn't one is not found
+	assert.Equal(t, http.StatusNotFound, get("/api/debug/pprof/unknown").Code)
+}

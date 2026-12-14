@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"maps"
 	"net/http"
+	"net/http/pprof"
 	"path"
+	rpprof "runtime/pprof"
 	"slices"
 	"strings"
 	"time"
@@ -202,6 +204,47 @@ func (r *Router) RegisterOpenAPI(path string, middleware bool) error {
 		handler = r.middleware.Wrap(handler)
 	}
 	return r.safeHandle(r.resolvePath(path), handler)
+}
+
+// RegisterPprof registers Go's profiles, as net/http/pprof serves them, at
+// path, and beneath it, for go tool pprof, such as {path}/heap, and
+// {path}/profile?seconds=30, which needs the server's write timeout to be
+// longer. {path}/ is the index of the profiles. If path is relative the
+// router prefix is prepended; if path is absolute it is used as-is. The
+// profiles aren't in the OpenAPI spec. When middleware is true the handler is
+// wrapped by the router's middleware chain.
+//
+// The profiles say what the program is doing, and cmdline its arguments, so
+// they're for a server which isn't public.
+func (r *Router) RegisterPprof(path string, middleware bool) error {
+	prefix := r.resolvePath(path)
+	if prefix != "/" {
+		prefix += "/"
+	}
+	handler := func(w http.ResponseWriter, req *http.Request) {
+		switch name := strings.TrimPrefix(req.URL.Path, prefix); name {
+		case "":
+			pprof.Index(w, req)
+		case "cmdline":
+			pprof.Cmdline(w, req)
+		case "profile":
+			pprof.Profile(w, req)
+		case "symbol":
+			pprof.Symbol(w, req)
+		case "trace":
+			pprof.Trace(w, req)
+		default:
+			if rpprof.Lookup(name) == nil {
+				_ = httpresponse.Error(w, httpresponse.ErrNotFound, req.RequestURI)
+				return
+			}
+			pprof.Handler(name).ServeHTTP(w, req)
+		}
+	}
+	if middleware {
+		handler = r.middleware.Wrap(handler)
+	}
+	return r.safeHandle(prefix, handler)
 }
 
 // RegisterFS registers a file server at path that serves static assets from
