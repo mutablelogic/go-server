@@ -917,3 +917,22 @@ func Test_RegisterPprof(t *testing.T) {
 	assert.Equal(t, http.StatusOK, get("/debug/pprof/").Code)
 	assert.Equal(t, http.StatusOK, get("/debug/pprof/heap?debug=1").Code)
 }
+
+func Test_RegisterFS_TrailingSlash(t *testing.T) {
+	fsys := fstest.MapFS{"test.txt": &fstest.MapFile{Data: []byte("Hello")}}
+
+	// An absolute path, or a relative one, with a trailing slash, is the same
+	// path, for the files, and in the spec
+	for _, path := range []string{"/static/", "static/"} {
+		t.Run(path, func(t *testing.T) {
+			router := newTestRouter(t, "/", "")
+			require.NoError(t, router.RegisterFS(path, fs.FS(fsys), false, &openapi.PathItem{Summary: "Static"}))
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/static/test.txt", nil))
+			assert.Equal(t, http.StatusOK, rec.Code)
+			assert.Contains(t, rec.Body.String(), "Hello")
+			_, exists := router.Spec().Paths.MapOfPathItemValues["/static"]
+			assert.True(t, exists, "the spec's path has no trailing slash")
+		})
+	}
+}

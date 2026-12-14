@@ -264,12 +264,13 @@ func (r *Router) RegisterPprof(path string, middleware bool) error {
 // checks them before it uses its copy, and a new build is used as soon as
 // it's served. Others, such as fonts and images, can be used without.
 func (r *Router) RegisterFS(path string, fs fs.FS, middleware bool, spec *openapi.PathItem) error {
-	prefix := r.resolvePath(path)
+	path = types.NormalisePath(r.resolvePath(path))
+	prefix := path
 	if prefix != "/" {
 		prefix += "/"
 	}
 	if spec != nil {
-		r.spec.AddPath(r.resolvePath(path), spec)
+		r.spec.AddPath(path, spec)
 	}
 	handler := withPageNoCache(withLastModified(version.BuildTime(), http.StripPrefix(prefix, http.FileServer(http.FS(fs))))).ServeHTTP
 	if middleware {
