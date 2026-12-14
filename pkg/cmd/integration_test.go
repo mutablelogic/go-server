@@ -231,3 +231,47 @@ func Test_RunServer_Run_WithTimeout(t *testing.T) {
 		t.Error("server did not shut down within 5s after context cancellation")
 	}
 }
+
+// Test_RunServer_Run_Pprof checks that the profiles aren't served without
+// --pprof, and are with it
+func Test_RunServer_Run_Pprof(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			addr := freeAddr(t)
+			g := newTestGlobal(t, addr)
+			s := &RunServer{Pprof: enabled}
+			errCh := make(chan error, 1)
+			go func() { errCh <- s.Run(g) }()
+			index := fmt.Sprintf("http://%s/api/debug/pprof/", addr)
+			if !waitHTTP(index) {
+				g.cancel()
+				t.Fatal("server was not reachable within 3s")
+			}
+			resp, err := http.Get(index)
+			if err != nil {
+				t.Fatalf("GET %s: %v", index, err)
+			}
+			resp.Body.Close()
+			want := http.StatusNotFound
+			if enabled {
+				want = http.StatusOK
+			}
+			if resp.StatusCode != want {
+				t.Errorf("GET %s = %d, want %d", index, resp.StatusCode, want)
+			}
+
+			// The client's spare connections are closed, as the server waits
+			// five seconds for one which hasn't sent a request
+			http.DefaultClient.CloseIdleConnections()
+			g.cancel()
+			select {
+			case err := <-errCh:
+				if err != nil {
+					t.Errorf("Run() returned unexpected error: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("server did not shut down within 5s after context cancellation")
+			}
+		})
+	}
+}

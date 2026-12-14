@@ -28,6 +28,7 @@ type RegisterFunc func(*httprouter.Router) error
 // struct to get a fully functional HTTP server with logging and OTel middleware.
 type RunServer struct {
 	OpenAPI bool `name:"openapi" help:"Serve OpenAPI spec at {prefix}/openapi.{json,yaml,html}" default:"true" negatable:""`
+	Pprof   bool `name:"pprof" env:"${ENV_NAME}_PPROF" help:"Serve Go's profiles at {prefix}/debug/pprof, for go tool pprof. Only for a server which isn't public." default:"false" negatable:""`
 
 	// TLS server options
 	TLS struct {
@@ -134,6 +135,14 @@ func (s *RunServer) Run(ctx server.Cmd) error {
 		if err := openapihttphandler.RegisterHandler(router); err != nil {
 			return fmt.Errorf("openapi: %w", err)
 		}
+	}
+
+	// Register Go's profiles if enabled
+	if s.Pprof {
+		if err := router.RegisterPprof("debug/pprof", true); err != nil {
+			return fmt.Errorf("pprof: %w", err)
+		}
+		ctx.Logger().WarnContext(ctx.Context(), "profiles are served", "path", types.JoinPath(ctx.HTTPPrefix(), "debug/pprof"))
 	}
 
 	// Always register a catch-all 404 handler at the prefix root (e.g. "/api")
