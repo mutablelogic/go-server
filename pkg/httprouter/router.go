@@ -217,7 +217,7 @@ func (r *Router) RegisterOpenAPI(path string, middleware bool) error {
 // The profiles say what the program is doing, and cmdline its arguments, so
 // they're for a server which isn't public.
 func (r *Router) RegisterPprof(path string, middleware bool) error {
-	prefix := r.resolvePath(path)
+	prefix := types.NormalisePath(r.resolvePath(path))
 	if prefix != "/" {
 		prefix += "/"
 	}

@@ -910,4 +910,10 @@ func Test_RegisterPprof(t *testing.T) {
 
 	// A profile which isn't one is not found
 	assert.Equal(t, http.StatusNotFound, get("/api/debug/pprof/unknown").Code)
+
+	// An absolute path, with a trailing slash, is the same path
+	router = newTestRouter(t, "/api", "")
+	require.NoError(t, router.RegisterPprof("/debug/pprof/", false))
+	assert.Equal(t, http.StatusOK, get("/debug/pprof/").Code)
+	assert.Equal(t, http.StatusOK, get("/debug/pprof/heap?debug=1").Code)
 }
