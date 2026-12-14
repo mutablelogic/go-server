@@ -299,15 +299,24 @@ func Test_websocket_010(t *testing.T) {
 	// close
 	assert := assert.New(t)
 	base, shutdown := httpresponse.WithShutdown(context.Background())
+	started := make(chan struct{})
 	url := wsServer(t, httpresponse.NewWebSocketHandler(func(_ *http.Request, ws httpresponse.WebSocket) error {
+		close(started)
 		<-ws.(httpresponse.WebSocketConn).Context().Done()
 		return nil
 	}), func(s *http.Server) {
 		s.BaseContext = func(net.Listener) context.Context { return base }
 	})
 
-	// The client doesn't read, so it doesn't answer
+	// The client doesn't read, so it doesn't answer. Its dial returns once
+	// the server has accepted it, which is before the server counts it, so
+	// it waits until the handler runs, which is after
 	dial(t, url)
+	select {
+	case <-started:
+	case <-time.After(wsTimeout):
+		t.Fatal("the WebSocket's handler didn't run")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	assert.ErrorIs(shutdown(ctx), context.DeadlineExceeded)
