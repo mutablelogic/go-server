@@ -10,6 +10,10 @@ updates:
       opentelemetry:
         patterns:
           - "go.opentelemetry.io/*"
+      opentelemetry-security:
+        applies-to: security-updates
+        patterns:
+          - "go.opentelemetry.io/*"
 
   # Actions used by the workflows, checked monthly in a single pull request
   - package-ecosystem: github-actions
