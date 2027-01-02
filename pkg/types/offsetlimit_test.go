@@ -18,7 +18,6 @@ func Test_OffsetLimit_Clamp_001(t *testing.T) {
 
 	assert.Equal(uint64(50), limit)
 }
-
 func Test_OffsetLimit_Clamp_002(t *testing.T) {
 	assert := assert.New(t)
 
@@ -26,7 +25,10 @@ func Test_OffsetLimit_Clamp_002(t *testing.T) {
 	offsetLimit := types.OffsetLimit{Offset: 90, Limit: &limit}
 	offsetLimit.Clamp(100)
 
-	assert.Equal(uint64(10), limit)
+	if assert.NotNil(offsetLimit.Limit) {
+		assert.Equal(uint64(10), *offsetLimit.Limit)
+	}
+	assert.Equal(uint64(50), limit) // caller's value is unchanged
 }
 
 func Test_OffsetLimit_Clamp_003(t *testing.T) {
@@ -36,7 +38,10 @@ func Test_OffsetLimit_Clamp_003(t *testing.T) {
 	offsetLimit := types.OffsetLimit{Offset: 100, Limit: &limit}
 	offsetLimit.Clamp(100)
 
-	assert.Equal(uint64(0), limit)
+	if assert.NotNil(offsetLimit.Limit) {
+		assert.Equal(uint64(0), *offsetLimit.Limit)
+	}
+	assert.Equal(uint64(50), limit) // caller's value is unchanged
 }
 
 func Test_OffsetLimit_Clamp_004(t *testing.T) {
@@ -46,7 +51,10 @@ func Test_OffsetLimit_Clamp_004(t *testing.T) {
 	offsetLimit := types.OffsetLimit{Offset: 120, Limit: &limit}
 	offsetLimit.Clamp(100)
 
-	assert.Equal(uint64(0), limit)
+	if assert.NotNil(offsetLimit.Limit) {
+		assert.Equal(uint64(0), *offsetLimit.Limit)
+	}
+	assert.Equal(uint64(50), limit) // caller's value is unchanged
 }
 
 func Test_OffsetLimit_Clamp_005(t *testing.T) {
@@ -123,14 +131,13 @@ func Test_OffsetLimit_Query_006(t *testing.T) {
 	assert.Equal([]string{"10"}, params["offset"])
 	assert.Equal("test", params.Get("q"))
 }
-
 func Test_OffsetLimit_Query_007(t *testing.T) {
 	assert := assert.New(t)
 
-	// Zero offset does not remove an existing offset parameter
+	// Zero offset removes an existing offset parameter
 	params := url.Values{"offset": {"3"}}
 	offsetLimit := types.OffsetLimit{}
 	offsetLimit.Query(params)
 
-	assert.Equal("3", params.Get("offset"))
+	assert.False(params.Has("offset"))
 }
