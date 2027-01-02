@@ -175,8 +175,9 @@ func Test_websocket_005(t *testing.T) {
 	// cancels its context
 	assert := assert.New(t)
 	base, shutdown := httpresponse.WithShutdown(context.Background())
-	done := make(chan struct{})
+	started, done := make(chan struct{}), make(chan struct{})
 	url := wsServer(t, httpresponse.NewWebSocketHandler(func(_ *http.Request, ws httpresponse.WebSocket) error {
+		close(started)
 		defer close(done)
 		<-ws.(httpresponse.WebSocketConn).Context().Done()
 		return nil
@@ -184,6 +185,14 @@ func Test_websocket_005(t *testing.T) {
 		s.BaseContext = func(net.Listener) context.Context { return base }
 	})
 	conn := dial(t, url)
+
+	// The client connects before the handler has the WebSocket, and a shutdown
+	// in between closes it without calling the handler
+	select {
+	case <-started:
+	case <-time.After(wsTimeout):
+		t.Fatal("the handler didn't start")
+	}
 
 	// Shutdown waits for the close handshake, which the client reads
 	shutdownErr := make(chan error, 2)
