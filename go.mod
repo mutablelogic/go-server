@@ -5,9 +5,9 @@ go 1.27.0
 require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/charmbracelet/glamour v1.0.0
-	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/charmbracelet/x/term v0.2.2
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/google/jsonschema-go v0.4.3
 	github.com/google/uuid v1.6.0
 	github.com/mutablelogic/go-client v1.5.1
@@ -31,9 +31,9 @@ require (
 	go.opentelemetry.io/otel/sdk/log v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	golang.org/x/image v0.48.0
+	golang.org/x/image v0.49.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/term v0.48.0
+	golang.org/x/term v0.49.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -70,8 +70,8 @@ require (
 	go.opentelemetry.io/proto/slim/otlp v1.11.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/net v0.64.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/grpc v1.85.0 // indirect

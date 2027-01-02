@@ -20,9 +20,13 @@ type OffsetLimit struct {
 func (r *OffsetLimit) Query(params url.Values) {
 	if r.Limit != nil {
 		params.Set("limit", fmt.Sprintf("%v", Value(r.Limit)))
+	} else {
+		params.Del("limit")
 	}
 	if r.Offset != 0 {
 		params.Set("offset", fmt.Sprintf("%v", r.Offset))
+	} else {
+		params.Del("offset")
 	}
 }
 
@@ -40,5 +44,6 @@ func (r *OffsetLimit) Clamp(total uint64) {
 		available = total - r.Offset
 	}
 
-	*r.Limit = min(*r.Limit, available)
+	// Set the limit to the smaller of the current limit and the available rows.
+	r.Limit = Ptr(min(*r.Limit, available))
 }
