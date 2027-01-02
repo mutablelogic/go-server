@@ -2,6 +2,7 @@ package jsonschema
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
@@ -74,6 +75,13 @@ var fileType = reflect.TypeFor[types.File]()
 // jsonMarshalerType is used to detect named []byte types like json.RawMessage
 // that marshal as embedded JSON rather than base64-encoded bytes.
 var jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+
+// jsonMarshalerToType is json.Marshaler's equivalent in encoding/json/v2
+var jsonMarshalerToType = reflect.TypeFor[jsonv2.MarshalerTo]()
+
+// textMarshalerType is used to detect types which marshal as text, and so as
+// JSON strings
+var textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 
 // schemerType is used to detect types which give their own schema
 var schemerType = reflect.TypeFor[Schemer]()
@@ -349,7 +357,7 @@ func enrichSchema(s *upstream.Schema, t reflect.Type) error {
 		}
 		if v := field.Tag.Get("example"); v != "" {
 			var parsed any
-			if err := json.Unmarshal([]byte(v), &parsed); err == nil {
+			if err := json.Unmarshal([]byte(v), &parsed); err == nil && !isTextType(ft) {
 				prop.Examples = append(prop.Examples, parsed)
 			} else if raw := marshalDefault(field.Type, v); raw != nil {
 				var decoded any
@@ -507,7 +515,8 @@ func applySpecialTypeSchema(s *upstream.Schema, t reflect.Type) bool {
 			resetToScalarStringSchema(s, "duration")
 			return true
 		}
-		return false
+		// A type which marshals as text is a string, which For gave upstream
+		return isTextType(t)
 	}
 }
 
@@ -517,11 +526,20 @@ func isSchemer(t reflect.Type) bool {
 	return t.Kind() != reflect.Interface && (t.Implements(schemerType) || reflect.PointerTo(t).Implements(schemerType))
 }
 
-// ownSchemas returns the schemas of the types which give their own, which
-// the type is, or has, in its fields, slices, arrays, maps and pointers,
-// by type, without pointers, as upstream's TypeSchemas has them. The types
-// which give their own schema aren't looked into, so their fields needn't
-// be inferable.
+// isTextType returns whether the type marshals as text, with its MarshalText,
+// so it's a JSON string, whatever its kind. MarshalJSON is used before
+// MarshalText, so a type with both isn't. Nor is one whose MarshalText has a
+// pointer receiver, as it's not used for every value.
+func isTextType(t reflect.Type) bool {
+	return t.Kind() != reflect.Interface && t.Implements(textMarshalerType) &&
+		!t.Implements(jsonMarshalerType) && !t.Implements(jsonMarshalerToType)
+}
+
+// ownSchemas returns the schemas of the types which give their own, or
+// which marshal as text, which the type is, or has, in its fields, slices,
+// arrays, maps and pointers, by type, without pointers, as upstream's
+// TypeSchemas has them. These types aren't looked into, so their fields
+// needn't be inferable.
 func ownSchemas(t reflect.Type) (map[reflect.Type]*upstream.Schema, error) {
 	result := make(map[reflect.Type]*upstream.Schema)
 	seen := make(map[reflect.Type]bool)
@@ -542,6 +560,10 @@ func ownSchemas(t reflect.Type) (map[reflect.Type]*upstream.Schema, error) {
 				result[t] = schema
 				return nil
 			}
+		}
+		if isTextType(t) {
+			result[t] = &upstream.Schema{Type: "string"}
+			return nil
 		}
 		switch t.Kind() {
 		case reflect.Struct:
@@ -736,8 +758,9 @@ func marshalDefault(t reflect.Type, val string) json.RawMessage {
 	}
 	// time.Duration (and duration-like named types, e.g. `type Foo
 	// time.Duration` with its own MarshalJSON) defaults are stored as
-	// duration strings (e.g. "5s"), not integers.
-	if t == durationType || isDurationLikeType(t) {
+	// duration strings (e.g. "5s"), not integers. A type which marshals as
+	// text is a string too.
+	if t == durationType || isDurationLikeType(t) || isTextType(t) {
 		if b, err := json.Marshal(val); err == nil {
 			return b
 		}
