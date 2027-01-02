@@ -2,6 +2,7 @@ package httprequest_test
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"testing"
 	"time"
@@ -457,4 +458,24 @@ func Test_Query_Duration(t *testing.T) {
 		assert.ErrorIs(t, err, httpresponse.ErrBadRequest)
 		assert.ErrorContains(t, err, "timeout")
 	})
+}
+
+func Test_Query_TextSlice(t *testing.T) {
+	// A slice which decodes its own text is one value, and a slice of them is
+	// one for each
+	type params struct {
+		IP      net.IP   `json:"ip"`
+		Pointer *net.IP  `json:"pointer"`
+		List    []net.IP `json:"list"`
+	}
+	var p params
+	require.NoError(t, httprequest.Query(url.Values{"ip": {"1.1.1.1"}, "pointer": {"::1"}, "list": {"1.1.1.1", "8.8.8.8"}}, &p))
+	assert.Equal(t, "1.1.1.1", p.IP.String())
+	if assert.NotNil(t, p.Pointer) {
+		assert.Equal(t, "::1", p.Pointer.String())
+	}
+	if assert.Len(t, p.List, 2) {
+		assert.Equal(t, "8.8.8.8", p.List[1].String())
+	}
+	assert.ErrorIs(t, httprequest.Query(url.Values{"ip": {"abacus"}}, &p), httpresponse.ErrBadRequest)
 }
