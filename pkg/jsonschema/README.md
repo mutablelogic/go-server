@@ -55,7 +55,7 @@ Fields with a `default:""` tag are automatically treated as optional so that def
 | `[]byte` | `{"type":"string","format":"byte"}` | base64-encoded |
 | `json.RawMessage` | `{}` | embedded JSON, so any JSON value, including as a map value or slice item |
 | `string` + `format:"uuid"` tag | `{"type":"string","format":"uuid"}` | add `format:"uuid"` to any `string` or `*string` field — the format is advisory; validation enforces the string type only |
-| an `encoding.TextMarshaler` | `{"type":"string"}` | whatever its kind, as `encoding/json` encodes it, unless it has a `MarshalJSON`, or its `MarshalText` has a pointer receiver. Use an `enum` tag for its values |
+| `MarshalText` and `UnmarshalText` | `{"type":"string"}` | whatever its kind, as `encoding/json` encodes and decodes it, unless it has a `MarshalJSON`, or its `MarshalText` has a pointer receiver. Use an `enum` tag for its values |
 | a `Schemer` | its own | a type which gives its own schema, wherever it's used — see below |
 
 ### A type's own schema

@@ -131,7 +131,11 @@ func setQueryValue(tag string, v reflect.Value, value []string) error {
 		v.Set(reflect.New(v.Type().Elem()))
 		v = v.Elem()
 	}
+	// A slice which decodes its own text, such as net.IP, is one value
 	if v.Kind() == reflect.Slice {
+		if ok, err := setQueryText(tag, v, value[0]); ok {
+			return err
+		}
 		items := reflect.MakeSlice(v.Type(), len(value), len(value))
 		for i, item := range value {
 			if err := setQueryScalar(tag, items.Index(i), item); err != nil {
